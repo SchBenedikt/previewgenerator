@@ -292,12 +292,14 @@ class PreGenerateService {
 	private function processRowInUser(array $row, $userRoot): void {
 		$this->processed++;
 		$nodes = $userRoot->getById((int)$row['file_id']);
-		if ($nodes === []) {
-			$this->skipped++;
-			return;
+		$node = null;
+		foreach ($nodes as $candidate) {
+			if ($candidate instanceof File && $candidate->isReadable()) {
+				$node = $candidate;
+				break;
+			}
 		}
-		$node = $nodes[0];
-		if (!$node instanceof File) {
+		if ($node === null) {
 			$this->skipped++;
 			return;
 		}

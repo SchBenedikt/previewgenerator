@@ -19,6 +19,8 @@ use OCA\PreviewGenerator\SizeHelper;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\Exception;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\Files\File;
+use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\IConfig;
 use OCP\IDBConnection;
@@ -27,6 +29,46 @@ use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;
 
 class PreGenerateServiceTest extends TestCase {
+	public function testProcessRowUsesReadableNodeFromMultipleMounts(): void {
+		$unreadable = $this->createMock(File::class);
+		$unreadable->method('isReadable')->willReturn(false);
+		$unreadable->method('getPath')->willReturn('alice/files/photo.jpg');
+		$unreadable->method('getMimeType')->willReturn('image/jpeg');
+		$readable = $this->createMock(File::class);
+		$readable->method('isReadable')->willReturn(true);
+		$readable->method('getPath')->willReturn('alice/files/photo.jpg');
+		$readable->method('getMimeType')->willReturn('image/jpeg');
+		$userRoot = $this->createMock(Folder::class);
+		$userRoot->method('getById')->with(42)->willReturn([$unreadable, $readable]);
+		$preview = $this->createMock(IPreview::class);
+		$preview->method('isMimeSupported')->with('image/jpeg')->willReturn(true);
+		$preview->expects($this->once())
+			->method('generatePreviews')
+			->with($readable, []);
+		$noMediaService = $this->createMock(NoMediaService::class);
+		$noMediaService->method('hasNoMediaFile')->willReturn(false);
+		$service = new PreGenerateService(
+			$this->createMock(IRootFolder::class),
+			$this->createMock(IUserManager::class),
+			$preview,
+			$this->createMock(IConfig::class),
+			$this->createMock(IDBConnection::class),
+			$this->createMock(EncryptionService::class),
+			$this->createMock(ITimeFactory::class),
+			$this->createMock(SizeHelper::class),
+			$noMediaService,
+			$this->createMock(ConfigService::class),
+			$this->createMock(JobStateService::class),
+		);
+		$specifications = new \ReflectionProperty(PreGenerateService::class, 'specifications');
+		$specifications->setAccessible(true);
+		$specifications->setValue($service, []);
+		$processRow = new \ReflectionMethod(PreGenerateService::class, 'processRowInUser');
+		$processRow->setAccessible(true);
+
+		$processRow->invoke($service, ['file_id' => 42], $userRoot);
+	}
+
 	public function testRequeueContinuesAfterDuplicateConflict(): void {
 		$duplicate = new class extends DbalException {
 			public function __construct() {
