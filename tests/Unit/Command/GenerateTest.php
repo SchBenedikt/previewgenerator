@@ -19,7 +19,6 @@ use OCP\IConfig;
 use OCP\IPreview;
 use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;
-use Psr\Container\ContainerInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 class GenerateTest extends TestCase {
@@ -30,7 +29,6 @@ class GenerateTest extends TestCase {
 			$this->createMock(IPreview::class),
 			$this->createMock(IConfig::class),
 			$this->createMock(EncryptionService::class),
-			$this->createMock(ContainerInterface::class),
 			$this->createMock(SizeHelper::class),
 		);
 

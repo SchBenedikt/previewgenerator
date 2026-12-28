@@ -22,7 +22,6 @@ use OCP\IUser;
 use OCP\IUserManager;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
-use Psr\Container\ContainerInterface;
 use Symfony\Component\Console\Tester\CommandTester;
 
 class GeneratePathOptionTest extends TestCase {
@@ -47,7 +46,7 @@ class GeneratePathOptionTest extends TestCase {
 			->willReturn(true);
 
 		// The file system setup needs a running server, so the command under test skips it.
-		$command = new class($this->rootFolder, $this->userManager, $this->createMock(IPreview::class), $config, $encryptionService, $this->createMock(ContainerInterface::class), $this->createMock(SizeHelper::class)) extends Generate {
+		$command = new class($this->rootFolder, $this->userManager, $this->createMock(IPreview::class), $config, $encryptionService, $this->createMock(SizeHelper::class)) extends Generate {
 			protected function setupUserFileSystem(IUser $user): void {
 			}
 		};

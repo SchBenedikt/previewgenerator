@@ -26,7 +26,6 @@ use OCP\IConfig;
 use OCP\IPreview;
 use OCP\IUser;
 use OCP\IUserManager;
-use Psr\Container\ContainerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
@@ -55,7 +54,6 @@ class Generate extends Command {
 		IPreview $previewGenerator,
 		IConfig $config,
 		EncryptionService $encryptionService,
-		ContainerInterface $container,
 		SizeHelper $sizeHelper) {
 		parent::__construct();
 
@@ -65,11 +63,6 @@ class Generate extends Command {
 		$this->config = $config;
 		$this->encryptionService = $encryptionService;
 		$this->sizeHelper = $sizeHelper;
-
-		// The $container argument is kept for constructor compatibility;
-		// mount applicability is now resolved from the mounted filesystem
-		// itself (see parseFolder), so no external service is needed.
-		unset($container);
 	}
 
 	protected function configure(): void {
