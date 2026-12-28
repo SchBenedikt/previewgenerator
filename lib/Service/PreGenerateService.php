@@ -209,18 +209,20 @@ class PreGenerateService {
 		if ($rows === []) {
 			return;
 		}
-		try {
-			foreach ($rows as $row) {
+		foreach ($rows as $row) {
+			try {
 				$qb = $this->connection->getQueryBuilder();
 				$qb->insert('preview_generation')
 					->setValue('uid', $qb->createNamedParameter((string)$row['uid']))
 					->setValue('file_id', $qb->createNamedParameter((int)$row['file_id'], IQueryBuilder::PARAM_INT))
 					->setValue('queued_at', $qb->createNamedParameter((int)($row['queued_at'] ?? $this->time->getTime()), IQueryBuilder::PARAM_INT));
 				$qb->executeStatement();
+			} catch (DbalException $e) {
+				if ($e->getReason() !== Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+					throw $e;
+				}
+				$this->logger?->debug('Requeue skipped for already queued file {fileId}', ['fileId' => (int)$row['file_id']]);
 			}
-		} catch (\Throwable $e) {
-			// Unique index race with a concurrent insert is fine: the file is queued once.
-			$this->logger?->debug('Requeue skipped for some rows: ' . $e->getMessage());
 		}
 	}
 
