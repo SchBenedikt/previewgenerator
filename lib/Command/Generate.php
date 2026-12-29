@@ -18,7 +18,6 @@ use OCA\PreviewGenerator\SizeHelper;
 use OCP\DB\Exception;
 use OCP\Files\File;
 use OCP\Files\Folder;
-use OCP\Files\GenericFileException;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
 use OCP\Files\StorageInvalidException;
@@ -241,7 +240,8 @@ class Generate extends Command {
 			$previewsDisabled = $mount !== null && !$mount->getOption('previews', true);
 
 			// Respect the '.nomedia' file. If present don't traverse the folder
-			// Same for external mounts with previews disabled
+			// Same for external mounts with previews disabled (for the user directly,
+			// through a group, or for everyone: getMountPoint() already resolves it).
 			if ($previewsDisabled || $folder->nodeExists('.nomedia')) {
 				if ($this->workerConfig === null) {
 					$this->output->writeln('Skipping folder ' . $folderPath);
@@ -275,6 +275,15 @@ class Generate extends Command {
 			return;
 		}
 
+		// Skip OS metadata files (AppleDouble '._*', Windows 'Thumbs.db' /
+		// 'desktop.ini') and hidden dotfiles: they have no real image content
+		// and only fill the log with preview errors (#667, #641).
+		$name = $file->getName();
+		if (str_starts_with($name, '._') || str_starts_with($name, '.')
+			|| $name === 'Thumbs.db' || $name === 'desktop.ini') {
+			return;
+		}
+
 		if ($this->workerConfig !== null) {
 			$hash = $this->hashFileId($file->getId());
 			if (ModuloService::absMod($hash, $this->workerConfig->getWorkerCount()) !== $this->workerConfig->getWorkerIndex()) {
@@ -295,17 +304,20 @@ class Generate extends Command {
 			$this->previewGenerator->generatePreviews($file, $this->specifications);
 		} catch (NotFoundException $e) {
 			// Maybe log that previews could not be generated?
-		} catch (\InvalidArgumentException|GenericFileException $e) {
-			$class = $e::class;
-			$error = $e->getMessage();
-			$this->output->writeln("<error>{$class}: {$error}</error>");
 		} catch (DbalException $e) {
 			// Since the introduction of the oc_previews table, preview duplication caused by
 			// duplicated specifications will cause a UniqueConstraintViolationException. We can
-			// simply ignore this exception here and carry on.
+			// simply ignore this exception here and carry on. This catch must stay
+			// before the generic \\Throwable catch below.
 			if ($e->getReason() !== Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
 				throw $e;
 			}
+		} catch (\Throwable $e) {
+			// One broken file must not abort the whole run (#641): report it
+			// and continue with the next file.
+			$class = $e::class;
+			$error = $e->getMessage();
+			$this->output->writeln("<error>{$class}: {$error} ({$file->getPath()})</error>");
 		}
 	}
 
