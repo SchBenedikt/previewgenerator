@@ -15,6 +15,7 @@ return [
 		['name' => 'admin#seed', 'url' => '/api/seed', 'verb' => 'POST'],
 		['name' => 'admin#deleteAllPreviews', 'url' => '/api/delete-all', 'verb' => 'POST'],
 		['name' => 'admin#applyPreset', 'url' => '/api/preset', 'verb' => 'POST'],
-		['name' => 'admin#settings', 'url' => '/api/settings', 'verb' => 'GET'],		['name' => 'admin#saveSettings', 'url' => '/api/settings', 'verb' => 'POST'],
+		['name' => 'admin#settings', 'url' => '/api/settings', 'verb' => 'GET'],
+		['name' => 'admin#saveSettings', 'url' => '/api/settings', 'verb' => 'POST'],
 	],
 ];

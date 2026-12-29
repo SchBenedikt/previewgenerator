@@ -11,6 +11,7 @@ namespace OCA\PreviewGenerator\Command;
 
 use OCA\PreviewGenerator\BackgroundJob\SeedJob;
 use OCA\PreviewGenerator\Exceptions\EncryptionEnabledException;
+use OCA\PreviewGenerator\Service\EncryptionService;
 use OCA\PreviewGenerator\Service\SeedService;
 use OCA\PreviewGenerator\Support\LoggerInterfaceToOutputAdapter;
 use OCP\BackgroundJob\IJobList;
@@ -24,6 +25,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 class Seed extends Command {
 	public function __construct(
 		private readonly SeedService $seedService,
+		private readonly EncryptionService $encryptionService,
 		private readonly IJobList $jobList,
 		private readonly IConfig $config,
 	) {
@@ -50,13 +52,12 @@ class Seed extends Command {
 			return 0;
 		}
 
-		$this->seedService->setLogger(new LoggerInterfaceToOutputAdapter($output));
-		try {
-			$count = $this->seedService->seed($userId);
-		} catch (EncryptionEnabledException $e) {
+		if (!$this->encryptionService->isCompatibleWithCurrentEncryption()) {
 			$output->writeln('<error>' . EncryptionEnabledException::DEFAULT_MESSAGE . '</error>');
 			return 1;
 		}
+		$this->seedService->setLogger(new LoggerInterfaceToOutputAdapter($output));
+		$count = $this->seedService->seed($userId);
 		$output->writeln('Queued ' . $count . ' files for preview generation.');
 		return 0;
 	}

@@ -13,7 +13,7 @@ The app does not replace on demand preview generation so if a preview is request
 The first time you install this app, before using a cron job, you properly want to generate all previews via:
 **occ preview:generate-all -vvv**
 
-The preview queue will be processed automatically by a background job if the system cron background job mode is configured in Nextcloud. Additionally, you may run **occ preview:seed** fills the queue with all previewable files first; **occ preview:pre-generate --limit=5000 --max-seconds=600** then drains it in slices. The admin settings page (Preview Generator) shows queue size, speed and ETA and can pause/resume or start a seed.]]>
+The preview queue will be processed automatically by a background job if the system cron background job mode is configured in Nextcloud. **occ preview:seed** fills the queue with all previewable files first; **occ preview:pre-generate --limit=5000 --max-seconds=600** then drains it in slices. The admin settings page (Preview Generator) shows queue size, speed and ETA and can pause/resume or start a seed.]]>
 	</description>
 	<version>5.17.0-dev.1</version>
 	<licence>agpl</licence>
@@ -32,8 +32,6 @@ The preview queue will be processed automatically by a background job if the sys
 	</dependencies>
 	<background-jobs>
 		<job>OCA\PreviewGenerator\BackgroundJob\PreviewJob</job>
-		<job>OCA\PreviewGenerator\BackgroundJob\SeedJob</job>
-		<job>OCA\PreviewGenerator\BackgroundJob\ContinueJob</job>
 	</background-jobs>
 	<commands>
 		<command>OCA\PreviewGenerator\Command\Generate</command>

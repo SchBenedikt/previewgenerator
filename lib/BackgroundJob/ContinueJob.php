@@ -11,6 +11,7 @@ namespace OCA\PreviewGenerator\BackgroundJob;
 
 use OCA\PreviewGenerator\Exceptions\EncryptionEnabledException;
 use OCA\PreviewGenerator\Service\ConfigService;
+use OCA\PreviewGenerator\Service\EncryptionService;
 use OCA\PreviewGenerator\Service\JobStateService;
 use OCA\PreviewGenerator\Service\PreGenerateService;
 use OCA\PreviewGenerator\Support\PreviewLimiter\CountLimiter;
@@ -20,7 +21,6 @@ use OCA\PreviewGenerator\Support\PreviewLimiter\PausedLimiter;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
 use OCP\BackgroundJob\QueuedJob;
-use OCP\Server;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -41,6 +41,8 @@ class ContinueJob extends QueuedJob {
 		private readonly ConfigService $configService,
 		private readonly JobStateService $jobState,
 		private readonly LoggerInterface $logger,
+		private readonly EncryptionService $encryptionService,
+		private readonly IJobList $jobList,
 	) {
 		parent::__construct($time);
 		$this->setAllowParallelRuns(false);
@@ -53,7 +55,7 @@ class ContinueJob extends QueuedJob {
 		if ($this->jobState->isPaused()) {
 			return;
 		}
-		if (!$this->encryptionServiceOk()) {
+		if (!$this->encryptionService->isCompatibleWithCurrentEncryption()) {
 			return;
 		}
 
@@ -82,21 +84,7 @@ class ContinueJob extends QueuedJob {
 			return;
 		}
 		if ($this->jobState->countQueued() > 0) {
-			try {
-				$jobList = Server::get(IJobList::class);
-				$jobList->scheduleAfter(self::class, $this->time->getTime() + self::RESCHEDULE_DELAY);
-			} catch (\Throwable $e) {
-				$this->logger->debug('Could not reschedule ContinueJob: ' . $e->getMessage());
-			}
-		}
-	}
-
-	private function encryptionServiceOk(): bool {
-		try {
-			$encryption = Server::get(\OCA\PreviewGenerator\Service\EncryptionService::class);
-			return $encryption->isCompatibleWithCurrentEncryption();
-		} catch (\Throwable $e) {
-			return true;
+			$this->jobList->scheduleAfter(self::class, $this->time->getTime() + self::RESCHEDULE_DELAY);
 		}
 	}
 }

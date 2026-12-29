@@ -68,7 +68,7 @@ class AdminController extends Controller {
 		$target = null;
 		if (!$all) {
 			$target = $userId;
-			if ($target !== null && $this->userManager->get($target) === null) {
+			if ($target === null || trim($target) === '' || $this->userManager->get($target) === null) {
 				return new DataResponse(['error' => 'Unknown user'], Http::STATUS_BAD_REQUEST);
 			}
 		}

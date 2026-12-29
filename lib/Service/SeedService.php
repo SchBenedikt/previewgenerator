@@ -11,6 +11,7 @@ namespace OCA\PreviewGenerator\Service;
 
 use OCA\Files_External\Service\GlobalStoragesService;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
@@ -32,10 +33,11 @@ use Psr\Log\LoggerInterface;
  * This replaces a full `preview:generate-all` traversal when the goal is to
  * pre-warm hundreds of thousands of images: generating previews is then done
  * by the regular, limited, pausable background workers instead of one long
- * foreground run. Already-queued file ids are loaded once per user to avoid
- * duplicate rows without relying on transaction-heavy conflict handling.
+ * foreground run. Queue lookups cover one batch of candidates at a time.
  */
 class SeedService {
+	private const BATCH_SIZE = 500;
+
 	private ?GlobalStoragesService $globalService = null;
 	private ?LoggerInterface $logger = null;
 
@@ -70,12 +72,11 @@ class SeedService {
 			if ($userId !== null && $userId !== '') {
 				$user = $this->userManager->get($userId);
 				if ($user !== null) {
-					$total = $this->seedUser($user);
+					$total = $this->seedUser($user, $total);
 				}
 			} else {
 				$this->userManager->callForSeenUsers(function (IUser $user) use (&$total): void {
-					$total += $this->seedUser($user);
-					$this->jobState->seedProgress($total);
+					$total += $this->seedUser($user, $total);
 				});
 			}
 		} finally {
@@ -84,7 +85,7 @@ class SeedService {
 		return $total;
 	}
 
-	private function seedUser(IUser $user): int {
+	private function seedUser(IUser $user, int $offset): int {
 		if ($this->jobState->isPaused()) {
 			return 0;
 		}
@@ -95,28 +96,50 @@ class SeedService {
 		} catch (NotFoundException $e) {
 			return 0;
 		}
-		$queued = $this->loadQueuedFileIds($user->getUID());
-		$noPreviewMountPaths = $this->getNoPreviewMountPaths($user);
-		$counter = new SeedCounter();
-		$this->walk($userFolder, $user->getUID(), $queued, $noPreviewMountPaths, $counter);
-		return $counter->inserted;
+		$pending = [];
+		$inserted = 0;
+		foreach ($this->walk($userFolder, $this->getNoPreviewMountPaths($user)) as $fileId) {
+			$pending[$fileId] = true;
+			if (count($pending) === self::BATCH_SIZE) {
+				$inserted += $this->queueBatch($user->getUID(), $pending);
+				$pending = [];
+				$this->jobState->seedProgress($offset + $inserted);
+			}
+		}
+		$inserted += $this->queueBatch($user->getUID(), $pending);
+		$this->jobState->seedProgress($offset + $inserted);
+		return $inserted;
 	}
 
-	/**
-	 * @return array<int, true> set of already queued file ids
-	 */
-	private function loadQueuedFileIds(string $uid): array {
+	/** @param array<int, true> $pending */
+	private function queueBatch(string $uid, array $pending): int {
+		if ($pending === [] || $this->jobState->isPaused()) {
+			return 0;
+		}
 		$qb = $this->connection->getQueryBuilder();
 		$qb->select('file_id')
 			->from('preview_generation')
-			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)));
+			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->in(
+				'file_id',
+				$qb->createNamedParameter(array_keys($pending), IQueryBuilder::PARAM_INT_ARRAY),
+			));
 		$result = $qb->executeQuery();
-		$ids = [];
-		while (($row = $result->fetch()) !== false) {
-			$ids[(int)$row['file_id']] = true;
+		foreach ($result->fetchFirstColumn() as $id) {
+			unset($pending[(int)$id]);
 		}
 		$result->closeCursor();
-		return $ids;
+
+		$inserted = 0;
+		foreach (array_keys($pending) as $fileId) {
+			$qb = $this->connection->getQueryBuilder();
+			$qb->insert('preview_generation')
+				->setValue('uid', $qb->createNamedParameter($uid))
+				->setValue('file_id', $qb->createNamedParameter($fileId))
+				->setValue('queued_at', $qb->createNamedParameter($this->time->getTime()));
+			$inserted += $qb->executeStatement();
+		}
+		return $inserted;
 	}
 
 	/**
@@ -145,10 +168,10 @@ class SeedService {
 	}
 
 	/**
-	 * @param array<int, true> $queued already queued file ids (by reference, updated while walking)
 	 * @param string[] $noPreviewMountPaths
+	 * @return \Generator<int, int>
 	 */
-	private function walk(Folder $folder, string $uid, array &$queued, array $noPreviewMountPaths, SeedCounter $counter): void {
+	private function walk(Folder $folder, array $noPreviewMountPaths): \Generator {
 		if ($this->jobState->isPaused()) {
 			return;
 		}
@@ -173,53 +196,17 @@ class SeedService {
 				return;
 			}
 			if ($node instanceof Folder) {
-				$this->walk($node, $uid, $queued, $noPreviewMountPaths, $counter);
+				yield from $this->walk($node, $noPreviewMountPaths);
 			} elseif ($node instanceof File) {
-				$this->queueFile($node, $uid, $queued, $counter);
+				$name = $node->getName();
+				if (str_starts_with($name, '.') || $name === 'Thumbs.db' || $name === 'desktop.ini') {
+					continue;
+				}
+				$fileId = $node->getId();
+				if ($fileId !== null && $this->previewGenerator->isMimeSupported($node->getMimeType())) {
+					yield $fileId;
+				}
 			}
 		}
 	}
-
-	/**
-	 * @param array<int, true> $queued
-	 */
-	private function queueFile(File $file, string $uid, array &$queued, SeedCounter $counter): void {
-		$fileId = $file->getId();
-		if (isset($queued[$fileId])) {
-			return;
-		}
-		// Skip OS metadata files and hidden dotfiles (#667)
-		$name = $file->getName();
-		if (str_starts_with($name, '._') || str_starts_with($name, '.')
-			|| $name === 'Thumbs.db' || $name === 'desktop.ini') {
-			return;
-		}
-		if (!$this->previewGenerator->isMimeSupported($file->getMimeType())) {
-			return;
-		}
-		try {
-			$qb = $this->connection->getQueryBuilder();
-			$qb->insert('preview_generation')
-				->setValue('uid', $qb->createNamedParameter($uid))
-				->setValue('file_id', $qb->createNamedParameter($fileId))
-				->setValue('queued_at', $qb->createNamedParameter($this->time->getTime()));
-			$qb->executeStatement();
-		} catch (\Throwable $e) {
-			// Unique index (uid, file_id) can race with PostWriteListener inserts.
-			$this->logger?->debug('Seed: could not queue file ' . $fileId . ': ' . $e->getMessage());
-			$queued[$fileId] = true;
-			return;
-		}
-		$queued[$fileId] = true;
-		$counter->inserted++;
-		$counter->seen++;
-		if ($counter->seen % 500 === 0) {
-			$this->jobState->seedProgress($counter->inserted);
-		}
-	}
-}
-
-final class SeedCounter {
-	public int $inserted = 0;
-	public int $seen = 0;
 }
